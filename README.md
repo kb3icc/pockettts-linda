@@ -11,10 +11,39 @@ add your own voices too.
 ## What you need
 
 - Linda, version 2026.1 or newer.
-- The pocket-tts program, installed on the computer. On Sona it is in the
-  list of programs to add. On other systems, "pipx install pocket-tts" works.
+- The pocket-tts program, installed on the computer (see below).
 - About 400 MB of disk space for the model. Pocket TTS downloads it the first
   time it starts, into ~/.cache/huggingface.
+- About 1.1 GB of free memory while the voice is chosen. A computer with
+  4 GB or more is comfortable; with 2 GB it may be slow.
+- A 64-bit Intel or AMD processor. With AVX2 (most from 2013 on) the voice
+  uses a quantized model, more than twice as fast. Older processors get the
+  model as it is, on two threads, which is slower and may lag on a weak
+  computer. The add-on chooses by itself; Linda's log says which it chose.
+
+## Installing pocket-tts
+
+On Sona (NixOS): add the program pocket-tts in Sona Manager's All Software.
+
+On Arch, or any other Linux: install it with pipx, and keep its tokenizers
+library below version 1.0:
+
+    sudo pacman -S python-pipx
+    pipx install pocket-tts --pip-args="--extra-index-url https://download.pytorch.org/whl/cpu"
+    pipx runpip pocket-tts install "tokenizers<1"
+
+The extra index gives PyTorch's processor-only version, which is much
+smaller than its graphics card version and all Pocket TTS needs. The last
+line matters ("pipx inject" does not work for it, as tokenizers is already
+there). pocket-tts 4.0.1 asks for "tokenizers 0.21 or newer",
+and tokenizers 1.0 changed what Pocket TTS uses, so a fresh install fails to
+start with "'tokenizers.Tokenizer' object has no attribute
+'get_vocab_size'". That is Pocket TTS's own problem, with or without this
+add-on. These three lines were tested on Arch on December 25, 2026.
+
+The add-on finds pocket-tts on Linda's PATH, in ~/.local/bin (pipx and uv
+put it there, even when it is not on PATH), in the system's program folders,
+or, on NixOS, in the system profile.
 
 ## Install
 
@@ -148,6 +177,24 @@ them. That was done for every change:
 - Jason's ready-made voice, with the cloning model and offline with only the
   model without cloning.
 - The helper ends when the driver ends.
+
+tests/finder_test.py checks that pocket-tts is found however it was
+installed: the NixOS wrapper, pipx or uv in ~/.local/bin, pip's long-path
+"trampoline", "#!/usr/bin/env python3", and programs that cannot be used.
+
+Where it was tested, on December 25, 2026:
+
+- Sona on NixOS, with Linda 2026.3.1 and pocket-tts 4.0.1 from nixpkgs, on
+  an Intel Core i5-4690: everything above, and in the real Linda.
+- Arch Linux (Arch's own Python 3.14 and C library, no Nix), in a private
+  container made from Arch's bootstrap image, with pocket-tts 4.0.1 and
+  processor-only PyTorch 2.16 installed with the pipx lines above: the finder,
+  Sonic, and the whole driver test, with no Hugging Face account. The
+  speech was turned into text and was right, Jason's voice included.
+- An emulated Intel processor of 2008 without AVX (QEMU, "Nehalem"): the
+  helper chose the model without quantization by itself, and spoke. Forced
+  to quantize there, the helper crashes with "Illegal instruction"; then the
+  driver starts it once more without quantization.
 
 ## The recording
 

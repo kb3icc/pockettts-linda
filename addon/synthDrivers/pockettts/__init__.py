@@ -9,13 +9,10 @@
 # Pocket TTS has no speed or pitch of its own. Rate, pitch and volume are
 # done here with Sonic (libsonic.so, next to this file), the library NVDA
 # uses for its rate boost.
-import ast
 import ctypes
 import json
 import os
 import queue
-import re
-import shutil
 import struct
 import subprocess
 import threading
@@ -27,6 +24,8 @@ import nvwave
 import synthDriverHandler
 from logHandler import log
 from speech.commands import BreakCommand, CharacterModeCommand, IndexCommand, PitchCommand
+
+from ._find import _BOOTSTRAP, _findPocketTts
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _WORKER = os.path.join(_HERE, "worker.py")
@@ -76,47 +75,10 @@ def _ownVoices(folder=None):
 	return found
 
 
-def _findPocketTts():
-	"""The Python and site folders of the installed pocket-tts program, or None."""
-	candidates = [
-		shutil.which("pocket-tts"),
-		"/run/current-system/sw/bin/pocket-tts",
-		os.path.expanduser("~/.nix-profile/bin/pocket-tts"),
-		os.path.expanduser("~/.local/bin/pocket-tts"),
-	]
-	for candidate in candidates:
-		if not candidate or not os.path.exists(candidate):
-			continue
-		real = os.path.realpath(candidate)
-		# On NixOS the program is a shell wrapper around .pocket-tts-wrapped.
-		wrapped = os.path.join(os.path.dirname(real), ".pocket-tts-wrapped")
-		for script in (wrapped, real):
-			try:
-				with open(script, "r", encoding="utf-8", errors="replace") as f:
-					head = f.read(20000)
-			except OSError:
-				continue
-			first = head.split("\n", 1)[0]
-			if not (first.startswith("#!") and "python" in first):
-				continue
-			parts = first[2:].split()
-			python = parts[1] if os.path.basename(parts[0]) == "env" and len(parts) > 1 else parts[0]
-			if os.path.basename(parts[0]) == "env":
-				python = shutil.which(python) or python
-			sites = []
-			match = re.search(r"site\.addsitedir\(p, k\), (\[[^\]]*\])", head)
-			if match:
-				sites = ast.literal_eval(match.group(1))
-			return python, sites
-	return None
 
 
-_BOOTSTRAP = (
-	"import json, runpy, site, sys\n"
-	"for p in json.loads(sys.argv[1]): site.addsitedir(p)\n"
-	"sys.argv = [sys.argv[2]]\n"
-	"runpy.run_path(sys.argv[0], run_name='__main__')\n"
-)
+class _StoppedWhileStarting(RuntimeError):
+	pass
 
 
 class _Sonic:
@@ -224,18 +186,32 @@ class SynthDriver(synthDriverHandler.SynthDriver):
 	# --- the helper process ---
 
 	def _startHelper(self):
+		try:
+			self._startHelperOnce(quantize=None)
+		except _StoppedWhileStarting:
+			# A processor that cannot run the quantized model can crash the
+			# helper outright ("Illegal instruction"), which it cannot catch
+			# itself. Once more, then, without quantization.
+			log.warning("Pocket TTS stopped while starting; starting it again without quantization")
+			self._startHelperOnce(quantize=False)
+
+	def _startHelperOnce(self, quantize):
 		found = _findPocketTts()
 		if found is None:
 			raise RuntimeError("pocket-tts is not installed")
 		python, sites = found
+		env = dict(os.environ)
+		if quantize is False:
+			env["POCKETTTS_QUANTIZE"] = "0"
 		os.makedirs(os.path.dirname(_LOG), exist_ok=True)
-		with open(_LOG, "wb") as logFile:
+		with open(_LOG, "wb" if quantize is None else "ab") as logFile:
 			self._proc = subprocess.Popen(
 				[python, "-I", "-c", _BOOTSTRAP, json.dumps(sites), _WORKER],
 				stdin=subprocess.PIPE,
 				stdout=subprocess.PIPE,
 				stderr=logFile,
 				close_fds=True,
+				env=env,
 			)
 		log.info(f"Pocket TTS helper started, process {self._proc.pid}, with {python}")
 		frames = self._frames = queue.Queue()
@@ -251,10 +227,15 @@ class SynthDriver(synthDriverHandler.SynthDriver):
 				raise RuntimeError(f"Pocket TTS did not start in time; see {_LOG}")
 			if frame is None:
 				self._stopHelper()
-				raise RuntimeError(f"Pocket TTS stopped while starting; see {_LOG}")
+				raise _StoppedWhileStarting(f"Pocket TTS stopped while starting; see {_LOG}")
 			kind, _ident, payload = frame
 			if kind == _READY:
-				self._sampleRate = json.loads(payload)["sampleRate"]
+				ready = json.loads(payload)
+				self._sampleRate = ready["sampleRate"]
+				log.info(
+					f"Pocket TTS is ready: processor {ready.get('processor')}, quantized {ready.get('quantized')}, "
+					f"voice cloning {ready.get('cloning')}"
+				)
 				return
 			if kind == _ERROR:
 				log.error("Pocket TTS: " + payload.decode("utf-8", "replace"))

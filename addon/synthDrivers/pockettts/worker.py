@@ -48,11 +48,44 @@ def main():
 
 	from pocket_tts import export_model_state
 
-	torch.set_num_threads(int(os.environ.get("POCKETTTS_THREADS", "1")))
-	model = TTSModel.load_model(quantize=True)
-	voices = {}
 	defaultVoice = "alba"
-	voices[defaultVoice] = model.get_state_for_audio_prompt(defaultVoice)
+
+	def load(quantize):
+		# Quantized, Pocket TTS is more than twice as fast, on one thread.
+		# Not quantized, two threads help (on a 4-core Core i5 it was slower
+		# than real time with one).
+		threads = 1 if quantize else min(2, os.cpu_count() or 1)
+		torch.set_num_threads(int(os.environ.get("POCKETTTS_THREADS", threads)))
+		model = TTSModel.load_model(quantize=quantize)
+		alba = model.get_state_for_audio_prompt(defaultVoice)
+		# A first sentence, unheard: it shows that this processor can run the
+		# model (quantization fails only when speaking starts, with "Your CPU
+		# does not support FBGEMM" on processors without AVX2), and makes the
+		# first real sentence come sooner.
+		for _chunk in model.generate_audio_stream(alba, "Hello."):
+			pass
+		return model, alba
+
+	# Quantization needs AVX2 (or newer) in the processor; older ones get the
+	# model as it is. POCKETTTS_QUANTIZE=0 or 1 decides instead.
+	capability = torch.backends.cpu.get_cpu_capability()
+	choice = os.environ.get("POCKETTTS_QUANTIZE", "auto")
+	quantize = choice == "1" or (choice == "auto" and capability in ("AVX2", "AVX512"))
+	try:
+		model, alba = load(quantize)
+	except Exception:
+		if not quantize:
+			raise
+		traceback.print_exc()
+		print("Pocket TTS: it could not start quantized (the reason is above); trying without quantization", file=sys.stderr)
+		quantize = False
+		model, alba = load(False)
+	print(
+		f"Pocket TTS: processor {capability}, quantized {quantize}, threads {torch.get_num_threads()}",
+		file=sys.stderr,
+		flush=True,
+	)
+	voices = {defaultVoice: alba}
 	cacheDir = os.path.join(os.path.expanduser("~"), ".cache", "pocket_tts", "own-voices")
 	failedVoices = set()
 
@@ -123,7 +156,12 @@ def main():
 		os._exit(0)
 
 	threading.Thread(target=reader, daemon=True).start()
-	send(0, 0, json.dumps({"sampleRate": model.sample_rate, "cloning": model.has_voice_cloning}).encode())
+	send(0, 0, json.dumps({
+		"sampleRate": model.sample_rate,
+		"cloning": model.has_voice_cloning,
+		"quantized": quantize,
+		"processor": capability,
+	}).encode())
 
 	while True:
 		request, stop = jobs.get()
