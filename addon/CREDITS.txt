@@ -1,0 +1,25 @@
+Pocket TTS for Linda: credits and licenses
+
+The voice: Pocket TTS, by Kyutai (kyutai.org).
+The voice model is licensed under Creative Commons Attribution 4.0
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+Model page: https://huggingface.co/kyutai/pocket-tts
+The Pocket TTS program is under the MIT license. It is not part of
+this add-on: the add-on uses the copy installed on the computer.
+
+Speed and pitch: Sonic, by Bill Cox, Copyright 2010, 2011.
+Licensed under the Apache License 2.0. The full license is in
+synthDrivers/pockettts/libsonic-LICENSE.txt. The file libsonic.so is
+an unchanged build of Sonic from nixpkgs (version 2020-12-27).
+
+The voice "Jason's tts voice on Logitech G535" (in synthDrivers/pockettts/voices)
+was recorded and shared by Jason (kb3icc) for use with Pocket TTS, under
+Creative Commons Attribution 4.0 (CC BY 4.0). It is a ready-made Pocket TTS
+voice file, so it works without the voice cloning model.
+
+The add-on's own code is under the GNU General Public License version 3
+(see LICENSE in the add-on's repository).
+
+Voice cloning: Kyutai asks that nobody copies a person's voice
+without that person's permission. Put only your own voice, or a voice
+whose owner agrees, in the voices folder.
